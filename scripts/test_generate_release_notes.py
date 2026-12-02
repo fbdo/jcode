@@ -146,7 +146,7 @@ class GenerateReleaseNotesTests(unittest.TestCase):
             return subprocess.check_output(
                 ["bash", str(root / "scripts/generate_release_notes.sh"), "v1.0.3", "v1.0.2"],
                 cwd=root,
-                env={**os.environ, "JCODE_SKIP_GITHUB_API": "1"},
+                env={**os.environ, "GITHUB_REPOSITORY": "1jehuang/jcode", "JCODE_SKIP_GITHUB_API": "1"},
                 text=True,
             )
 
