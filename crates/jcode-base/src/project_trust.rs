@@ -171,10 +171,9 @@ fn lock_store_file() -> Result<crate::auth::account_store::StoreLockGuard> {
         // umask would otherwise produce. The directory is ours, so tighten it.
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let metadata = std::fs::symlink_metadata(&dir)?;
-        if metadata.is_dir()
-            && metadata.mode() & 0o022 != 0
-            && metadata.uid() == unsafe { libc::geteuid() }
-        {
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        let euid = unsafe { libc::geteuid() };
+        if metadata.is_dir() && metadata.mode() & 0o022 != 0 && metadata.uid() == euid {
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
         }
     }
