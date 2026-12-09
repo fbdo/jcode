@@ -37,6 +37,7 @@ fn configure_system_allocator() {
     const M_MMAP_THRESHOLD: i32 = -3;
 
     let arena_max = parse_alloc_tuning_env("JCODE_GLIBC_ARENA_MAX", 4);
+    // SAFETY: mallopt only adjusts allocator tuning and is called during startup.
     let _ = unsafe { mallopt(M_ARENA_MAX, arena_max) };
 
     // Pin the mmap threshold so large transient allocations (history JSON,
@@ -52,6 +53,7 @@ fn configure_system_allocator() {
     // predictable, immediate memory return. For a long-running interactive
     // agent, lower steady-state RSS wins.
     let mmap_threshold = parse_alloc_tuning_env("JCODE_GLIBC_MMAP_THRESHOLD", 256 * 1024);
+    // SAFETY: mallopt only adjusts allocator tuning and is called during startup.
     let _ = unsafe { mallopt(M_MMAP_THRESHOLD, mmap_threshold) };
 }
 
