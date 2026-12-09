@@ -813,6 +813,7 @@ fn test_message_request_origin_roundtrip_and_legacy_default() -> Result<()> {
         id: 2,
         jarvis_voice: false,
         content: "x".to_string(),
+        jarvis_voice: false,
         images: vec![],
         system_reminder: None,
         active_skill: None,
