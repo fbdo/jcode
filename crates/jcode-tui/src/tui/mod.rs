@@ -97,7 +97,7 @@ pub use crate::generated_image::{
     generated_image_side_panel_markdown, generated_image_side_panel_page_id,
     write_generated_image_side_panel_page,
 };
-pub use app::{App, CloudHandoff, CopyBadgeUiState, ProcessingStatus, RunResult};
+pub use app::{App, CloudHandoff, CopyBadgeUiState, ProcessingStatus, ReplayFacts, RunResult};
 
 use crate::message::ToolCall;
 use ratatui::prelude::Frame;
@@ -774,6 +774,10 @@ pub trait TuiState {
     }
     /// Live build telemetry displayed below the pinned todo band.
     fn justrust_status(&self) -> Option<&justrust_status::StatusRow> {
+        None
+    }
+    /// Lane bottleneck summary shown at the top of the pinned todo band.
+    fn plan_balance_row(&self) -> Option<&str> {
         None
     }
     /// Synchronous wait-to-think/edit warning displayed below the pinned todo band when high.

@@ -217,6 +217,21 @@ impl App {
                 );
             }
         }
+        if !crate::tui::is_ssh_remote()
+            && let Some(provider) = provider_name.as_deref()
+            && matches!(
+                provider.to_ascii_lowercase().as_str(),
+                "openai" | "codex" | "openai-oauth"
+            )
+            && let Some(model) = provider_model.as_deref()
+        {
+            let key = jcode_provider_core::model_id::canonical(model);
+            if let Some(snapshot) = crate::provider::cached_openai_reasoning_efforts()
+                && let Some(levels) = snapshot.get(&key)
+            {
+                return jcode_provider_core::reasoning::openai_model_efforts(&key, Some(levels));
+            }
+        }
         inferred_reasoning_efforts(provider_name.as_deref(), provider_model.as_deref())
     }
 
@@ -573,6 +588,14 @@ impl App {
 }
 
 impl crate::tui::TuiState for App {
+    fn remote_machine(&self) -> Option<String> {
+        if self.is_replay {
+            // A replay shows where the recorded session ran, never this viewer.
+            return self.replay_facts().and_then(|f| f.machine.clone());
+        }
+        crate::tui::ssh_remote_host().or_else(crate::tui::serverless_runtime_label)
+    }
+
     fn hibernation_frame(&self) -> Option<&ratatui::buffer::Buffer> {
         self.idle_hibernation.frame.as_ref()
     }
@@ -660,6 +683,10 @@ impl crate::tui::TuiState for App {
 
     fn justrust_status(&self) -> Option<&crate::tui::justrust_status::StatusRow> {
         self.justrust_status.row()
+    }
+
+    fn plan_balance_row(&self) -> Option<&str> {
+        self.pinned_plan_balance_row.as_deref()
     }
 
     fn sync_wait_ratio_row(&self) -> Option<&crate::tui::sync_wait_ratio::SyncWaitRow> {
@@ -1454,11 +1481,33 @@ impl crate::tui::TuiState for App {
             // Replay has no historical snapshots for account quotas, repository
             // status, cloud status, or prompt sizing. Unknown is not today's
             // value, and cumulative token totals are not the current context.
+            // Exporter-recorded cumulative cost is a historical fact, unlike
+            // quotas or context size, so it may be shown.
+            let usage_info = self
+                .replay_facts()
+                .and_then(|f| f.cost_usd)
+                .filter(|c| c.is_finite() && *c >= 0.0)
+                .map(|cost| crate::tui::info_widget::UsageInfo {
+                    provider: crate::tui::info_widget::UsageProvider::CostBased,
+                    available: true,
+                    total_cost: cost as f32,
+                    input_tokens: self
+                        .replay_facts()
+                        .and_then(|f| f.input_tokens)
+                        .unwrap_or(0),
+                    output_tokens: self
+                        .replay_facts()
+                        .and_then(|f| f.output_tokens)
+                        .unwrap_or(0),
+                    ..Default::default()
+                });
             return crate::tui::info_widget::InfoWidgetData {
                 model: self.session.model.clone(),
                 provider_name: self.remote_provider_name.clone(),
                 session_name: self.session.short_name.clone(),
                 working_dir: self.session.working_dir.clone(),
+                reasoning_effort: self.session.reasoning_effort.clone(),
+                usage_info,
                 historical_context: true,
                 ..Default::default()
             };
