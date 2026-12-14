@@ -28,6 +28,11 @@ use std::sync::{LazyLock, Mutex};
 
 pub use tool_names::{map_claude_tool, map_claude_tools};
 
+/// Start of the hidden message that carries a definition's persona; the
+/// definition's name follows. The builder and the readers of that message share
+/// this constant.
+pub const PERSONA_HEADING: &str = "<system-reminder>\n# Agent persona:";
+
 /// Longest accepted definition name.
 const MAX_NAME_LEN: usize = 256;
 

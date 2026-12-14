@@ -160,7 +160,7 @@ async fn prepare_background_dependencies(
             }
             continue;
         }
-        let Some(task) = manager.status(id).await else {
+        let Some(task) = manager.dependency_status(session_id, id).await else {
             if is_new {
                 bail!("Unknown waiting_on background task: {id}");
             }
@@ -1354,6 +1354,9 @@ impl Tool for TodoTool {
                 let (observations, mut nudges) =
                     record_reframe_observations(&plan, &goals, &todos, &previous);
                 nudges.extend(ignored_goals);
+                nudges.extend(crate::todo::throughput::imbalance_nudge_on_write(
+                    &previous, &todos,
+                ));
                 for observation in &observations {
                     let kind = match observation.kind {
                         GateObservationKind::IntentUnderstanding => {

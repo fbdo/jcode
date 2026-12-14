@@ -22,6 +22,8 @@ mod client_state;
 mod model_refresh;
 mod session_connections;
 pub(crate) use client_state::provider_oauth_email;
+#[cfg(test)]
+pub(crate) use swarm::swarm_agent_defs::persona_text as worker_persona_text;
 mod client_writer;
 mod comm_await;
 mod comm_control;
@@ -451,7 +453,10 @@ use runtime_memory_sampling::{
 mod state;
 mod subscribe_working_dir;
 
+pub(crate) use self::state::background_tool_signal_for_session;
 use self::state::latest_peer_touches;
+#[cfg(test)]
+pub(crate) use self::state::register_background_tool_signal as register_background_tool_signal_for_tests;
 pub use self::state::{
     FileAccess, SessionControlHandle, SharedContext, SwarmEvent, SwarmEventType, SwarmMember,
     SwarmState,

@@ -52,6 +52,7 @@ fn clone_split_session_with_working_dir(
     child.compaction = parent.compaction.clone();
     child.system_prompt = parent.system_prompt.clone();
     child.tool_allowlist = parent.tool_allowlist.clone();
+    child.tool_denylist = parent.tool_denylist.clone();
     child.working_dir = working_dir
         .map(str::to_owned)
         .or_else(|| parent.working_dir.clone());
@@ -78,9 +79,8 @@ fn clone_split_session_with_working_dir(
     // continuing (and duplicating) the parent's current turn.
     child.append_fork_notice(parent_session_id, parent.display_name());
     child.save()?;
-    if copy_runtime_state {
-        copy_fork_todo_state(parent_session_id, &child.id)?;
-    }
+    // Terminal splits also need the pinned plan, independent of runtime settings.
+    copy_fork_todo_state(parent_session_id, &child.id)?;
 
     crate::session_env::inherit_session_env(parent_session_id, &child.id);
     let name = child.display_name().to_string();
@@ -140,6 +140,7 @@ pub(super) fn create_transfer_child_session(
     child.compaction = compaction;
     child.system_prompt = parent.system_prompt.clone();
     child.tool_allowlist = parent.tool_allowlist.clone();
+    child.tool_denylist = parent.tool_denylist.clone();
     child.working_dir = parent.working_dir.clone();
     child.model = parent.model.clone();
     child.provider_key = parent.provider_key.clone();

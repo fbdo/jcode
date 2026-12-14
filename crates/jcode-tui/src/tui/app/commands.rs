@@ -97,7 +97,7 @@ pub(super) fn is_todo_confidence_summary_message(message: &str) -> bool {
 }
 
 fn is_incomplete_todo_poke(message: &str) -> bool {
-    let trimmed = message.trim();
+    let trimmed = crate::todo::unwrap_auto_poke_reminder(message);
     trimmed.starts_with("You have ")
         && trimmed
             .lines()
@@ -157,8 +157,7 @@ pub(super) fn disable_auto_poke(app: &mut App) -> usize {
     app.auto_poke_default_on = false;
     app.todo_confidence_spike_challenged = false;
     app.todo_completion_gate_attempts = 0;
-    app.last_auto_poke_fingerprint = None;
-    app.auto_poke_attempts = 0;
+    app.peer_poke_fingerprint = None;
     app.last_todo_ownership_fingerprint = None;
     app.todo_gate_digest_delivered = false;
     cleared
@@ -237,8 +236,7 @@ pub(super) fn activate_auto_poke(app: &mut App) -> PokeActivation {
     app.auto_poke_default_on = true;
     app.todo_confidence_spike_challenged = false;
     app.todo_completion_gate_attempts = 0;
-    app.last_auto_poke_fingerprint = None;
-    app.auto_poke_attempts = 0;
+    app.peer_poke_fingerprint = None;
     app.last_todo_ownership_fingerprint = None;
     // Re-arming starts a fresh review cycle, so the deferred quality digest is
     // eligible to be delivered again for the upcoming work.
@@ -367,6 +365,7 @@ pub(super) fn create_transfer_session_from_parent(
     child.compaction = compaction.map(std::sync::Arc::new);
     child.system_prompt = parent.system_prompt.clone();
     child.tool_allowlist = parent.tool_allowlist.clone();
+    child.tool_denylist = parent.tool_denylist.clone();
     child.working_dir = parent.working_dir.clone();
     child.model = parent.model.clone();
     child.provider_key = parent.provider_key.clone();
@@ -1471,6 +1470,7 @@ pub(super) fn handle_session_command(app: &mut App, trimmed: &str) -> bool {
         || handle_subagent_command(app, trimmed)
         || handle_observe_command(app, trimmed)
         || handle_todos_view_command(app, trimmed)
+        || app.handle_timed_loop(trimmed)
         || super::commands_overnight::handle_overnight_command(app, trimmed)
         || super::split_view::handle_split_view_command(app, trimmed)
         || handle_btw_command(app, trimmed)

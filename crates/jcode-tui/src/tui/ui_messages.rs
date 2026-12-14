@@ -1,3 +1,4 @@
+use crate::tui::reload_notice::reload_build_transition;
 #[path = "ui_messages_overnight_progress.rs"]
 mod overnight_progress;
 use overnight_progress::{
@@ -15,6 +16,8 @@ use gmail_drafts::*;
 mod tool_rendering;
 pub(crate) use tool_rendering::render_tool_message;
 
+#[path = "ui_messages/mcp_announcement.rs"]
+mod mcp_announcement;
 #[path = "ui_messages/todo_completion.rs"]
 pub(crate) mod todo_completion;
 #[cfg(test)]
@@ -100,6 +103,7 @@ fn render_single_line_system_notice(
     let line_width = centered_wrap_width(width.saturating_sub(4), centered, 96);
     // Summarize internal recovery directives only for display. The stored
     // message and the model's instructions must retain their full semantics.
+    let reload_summary: String;
     let content = if msg
         .content
         .starts_with("[auto] Your session was interrupted by a server reload")
@@ -114,7 +118,12 @@ fn render_single_line_system_notice(
                 .starts_with(prefix)
         })
     {
-        "Reload complete. Resuming your task."
+        reload_summary = reload_build_transition(&msg.content)
+            .map(|(before, after)| {
+                format!("Reload complete. Resuming your task. Build {before} → {after}")
+            })
+            .unwrap_or_else(|| "Reload complete. Resuming your task.".to_string());
+        reload_summary.as_str()
     } else if msg.content.starts_with("Reload complete - continuing") {
         "Reload complete - continuing."
     } else if msg.content.starts_with("📡 Network appears offline") {
@@ -147,7 +156,22 @@ fn render_single_line_system_notice(
     } else {
         system_message_color()
     };
-    let line = Line::from(Span::styled(compact, color));
+    // A trailing "· ~N tok" cost (e.g. late MCP tool announcements) is
+    // colored by severity so context bloat stands out.
+    let token_suffix = compact
+        .rfind(" · ~")
+        .map(|idx| (idx, &compact[idx + " · ~".len()..]))
+        .and_then(|(idx, tail)| parse_approx_token_count(tail).map(|n| (idx, n)));
+    let line = match token_suffix {
+        Some((idx, tokens)) => Line::from(vec![
+            Span::styled(compact[..idx + " · ".len()].to_string(), color),
+            Span::styled(
+                compact[idx + " · ".len()..].to_string(),
+                Style::default().fg(token_cost_color(tokens)),
+            ),
+        ]),
+        None => Line::from(Span::styled(compact.clone(), color)),
+    };
     let mut lines = vec![super::truncate_line_with_ellipsis_to_width(
         &line, line_width,
     )];
@@ -155,9 +179,34 @@ fn render_single_line_system_notice(
         left_pad_lines_for_centered_mode(&mut lines, width);
     }
     for span in &mut lines[0].spans {
-        span.style.fg = Some(color);
+        let is_token = token_suffix.is_some()
+            && span.content.starts_with('~')
+            && span.content.ends_with(" tok");
+        if !is_token {
+            span.style.fg = Some(color);
+        }
     }
     Some(lines)
+}
+
+/// Parse a `format_approx_token_count` string ("812 tok", "3.2k tok", "14k tok").
+fn parse_approx_token_count(text: &str) -> Option<usize> {
+    let number = text.trim().strip_suffix(" tok")?;
+    if let Some(k) = number.strip_suffix('k') {
+        let value: f64 = k.parse().ok()?;
+        Some((value * 1000.0) as usize)
+    } else {
+        number.parse().ok()
+    }
+}
+
+/// Severity color for injected context cost.
+fn token_cost_color(tokens: usize) -> Color {
+    match tokens {
+        0..=499 => todo_score_color(),
+        500..=1_999 => todo_warning_color(),
+        _ => todo_failure_color(),
+    }
 }
 
 /// Assistant message text.
@@ -452,6 +501,9 @@ pub(crate) fn render_system_message(
         return Vec::new();
     }
     if let Some(lines) = todo_completion::render(msg, width, _diff_mode) {
+        return lines;
+    }
+    if let Some(lines) = mcp_announcement::render(msg, width) {
         return lines;
     }
     if let Some(title) = msg.title.as_deref()
@@ -1220,7 +1272,8 @@ fn render_todos_message_with_cap(
     let Ok(payload) = serde_json::from_str::<TodoCardPayload>(&msg.content) else {
         return render_system_message(msg, width, diff_mode);
     };
-    let (todos, plan, goals, agents, background_tasks) = payload.into_parts();
+    let (todos, plan, goals, mut agents, background_tasks) = payload.into_parts();
+    todo_stages::assign_gateway_icons(&todos, &mut agents);
 
     // Pinned todos are viewport chrome, not a centered transcript card. Using
     // the code-block preference here makes short plans float in the middle of
@@ -3324,6 +3377,7 @@ pub(crate) fn compact_swarm_await_summary(message: &str) -> String {
     let mut in_statuses = false;
     // A checkmark means the await target matched, not that the worker succeeded.
     let mut outcomes = std::collections::BTreeMap::<&str, usize>::new();
+    let mut unmatched = Vec::<(String, &str)>::new();
 
     for line in body.lines() {
         let line = line.trim();
@@ -3354,7 +3408,17 @@ pub(crate) fn compact_swarm_await_summary(message: &str) -> String {
             };
             // Old recovered notifications incorrectly checkmarked unknown
             // workers. Do not perpetuate that false match in persisted history.
-            done += usize::from(line.starts_with('✓') && status != "unknown");
+            let matched = line.starts_with('✓') && status != "unknown";
+            done += usize::from(matched);
+            if !matched {
+                let name = line
+                    .trim_start_matches(['✓', '✗'])
+                    .trim()
+                    .rsplit_once(" (")
+                    .map(|(name, _)| name.trim())
+                    .unwrap_or("?");
+                unmatched.push((name.to_string(), status));
+            }
             *outcomes.entry(status).or_default() += 1;
         }
     }
@@ -3368,6 +3432,23 @@ pub(crate) fn compact_swarm_await_summary(message: &str) -> String {
         format!("{done}/{total} matched · {outcomes}")
     } else {
         "outcome unknown".to_string()
+    };
+    // A timeout while every unmatched worker is still active is the healthy
+    // case: show who is still working rather than an alarming "timed out".
+    let still_working = !unmatched.is_empty()
+        && unmatched
+            .iter()
+            .all(|(_, status)| matches!(*status, "running" | "busy" | "pending"));
+    let wait_outcome = match wait_outcome {
+        Some(outcome) if outcome == "timed out" && still_working => Some(format!(
+            "still working: {}",
+            unmatched
+                .iter()
+                .map(|(name, status)| format!("{name} {status}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+        other => other,
     };
     match wait_outcome {
         Some(wait_outcome) if total == 0 => {

@@ -41,10 +41,29 @@ impl Agent {
                 &allow.iter().cloned().collect(),
             )),
         };
-        // Persist the restriction so a revived or resumed worker keeps it.
-        if let Some(names) = names.as_ref() {
-            let mut persisted: Vec<String> = names.iter().cloned().collect();
+        // Persist the definition's allowlist as the session's creation ceiling
+        // so a revived or resumed worker keeps it and every dispatch path
+        // enforces it. It is the exact-name intersection with any ceiling the
+        // session already has, so a definition can only lower that ceiling.
+        if let Some(allow) = allow {
+            // The ceiling matches exact names, so a broad `mcp` entry is spelled
+            // out as the MCP tools registered right now. This happens before
+            // the intersection below, so it never adds a name an existing
+            // ceiling lacks, and MCP tools registered later stay blocked. An
+            // exact `mcp__s__t` entry stays exact: it does not bring the `mcp`
+            // management surface along.
+            let registered = self.registry.tool_names().await;
+            let allow = expand_mcp_names(allow, &registered);
+            let mut persisted: Vec<String> = match self.session.tool_allowlist.as_ref() {
+                Some(ceiling) => allow
+                    .iter()
+                    .filter(|name| ceiling.contains(name))
+                    .cloned()
+                    .collect(),
+                None => allow,
+            };
             persisted.sort();
+            persisted.dedup();
             self.session.tool_allowlist = Some(persisted);
         }
         // Names alone cannot express "all MCP tools except one": the `mcp`
@@ -63,6 +82,12 @@ impl Agent {
             &self.session.id,
             self.allowed_tools.clone(),
             self.disabled_tools.clone(),
+        );
+        // Registering a policy replaces the stored one, ceiling included, so
+        // the creation ceiling is installed again afterwards.
+        crate::tool::install_creation_ceiling(
+            &self.session.id,
+            self.session.tool_allowlist.as_deref(),
         );
         self.persist_session_best_effort("agent tool restriction");
     }
@@ -344,4 +369,20 @@ mod durable_error_tests {
                 .contains("invalid_request_error: missing call_id")
         );
     }
+}
+
+/// Spell an agent definition's broad `mcp` entry out as exact names: the
+/// surface plus every registered `mcp__*` tool. Every other name, an exact
+/// `mcp__s__t` included, passes unchanged.
+fn expand_mcp_names(allow: &[String], registered: &[String]) -> Vec<String> {
+    let mut out = allow.to_vec();
+    if allow.iter().any(|name| name == "mcp") {
+        out.extend(
+            registered
+                .iter()
+                .filter(|tool| tool.starts_with("mcp__"))
+                .cloned(),
+        );
+    }
+    out
 }

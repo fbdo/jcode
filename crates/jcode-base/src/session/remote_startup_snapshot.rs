@@ -11,6 +11,8 @@ pub(super) struct RemoteStartupSessionSnapshot {
     pub(super) custom_title: Option<String>,
     #[serde(default)]
     pub(super) system_prompt: Option<String>,
+    #[serde(default)]
+    pub(super) tool_allowlist: Option<Vec<String>>,
     pub(super) created_at: DateTime<Utc>,
     pub(super) updated_at: DateTime<Utc>,
     #[serde(default, deserialize_with = "parallel_messages::deserialize")]
@@ -39,8 +41,6 @@ pub(super) struct RemoteStartupSessionSnapshot {
     pub(super) autoreview_enabled: Option<bool>,
     #[serde(default)]
     pub(super) autojudge_enabled: Option<bool>,
-    #[serde(default)]
-    pub(super) tool_allowlist: Option<Vec<String>>,
     #[serde(default)]
     pub(super) tool_denylist: Option<Vec<String>>,
     #[serde(default)]

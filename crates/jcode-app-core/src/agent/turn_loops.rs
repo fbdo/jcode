@@ -196,6 +196,8 @@ impl Agent {
             let prompt_has_recent_tool_result = Self::messages_end_with_tool_result(send_messages);
             self.last_status_detail = None;
             self.provider.set_session_id(&self.session.id);
+            self.provider
+                .set_soft_interrupt_queue(self.soft_interrupt_queue());
             let completion = self
                 .provider
                 .complete_split(
@@ -209,21 +211,15 @@ impl Agent {
             self.sync_bound_account_route();
             let mut stream = match completion {
                 Ok(stream) => stream,
-                Err(e) if self.provider.owns_agent_loop() => return Err(e),
+                Err(e) if self.provider.owns_agent_loop() => {
+                    self.checkpoint_relay_error(&crate::util::format_error_chain(&e));
+                    return Err(e);
+                }
                 Err(e) => {
                     let err_chain = crate::util::format_error_chain(&e);
                     if self.try_auto_compact_after_context_limit(&err_chain) {
                         self.record_failed_account_route(&err_chain);
-                        context_limit_retries += 1;
-                        if context_limit_retries > Self::MAX_CONTEXT_LIMIT_RETRIES {
-                            logging::warn(
-                                "Context-limit compaction retry limit reached; giving up",
-                            );
-                            return Err(anyhow::anyhow!(
-                                "Context limit exceeded after {} compaction retries",
-                                Self::MAX_CONTEXT_LIMIT_RETRIES
-                            ));
-                        }
+                        Self::count_compaction_retry(&mut context_limit_retries)?;
                         continue 'turn_loop;
                     }
                     if let Some(reason) =
@@ -313,7 +309,10 @@ impl Agent {
             while let Some(event) = stream.next().await {
                 let event = match event {
                     Ok(event) => event,
-                    Err(e) if self.provider.owns_agent_loop() => return Err(e),
+                    Err(e) if self.provider.owns_agent_loop() => {
+                        self.checkpoint_relay_error(&crate::util::format_error_chain(&e));
+                        return Err(e);
+                    }
                     Err(e) => {
                         let err_str = crate::util::format_error_chain(&e);
                         usage_recorder.finish();
@@ -333,16 +332,7 @@ impl Agent {
                                     ),
                                 ],
                             );
-                            context_limit_retries += 1;
-                            if context_limit_retries > Self::MAX_CONTEXT_LIMIT_RETRIES {
-                                logging::warn(
-                                    "Context-limit compaction retry limit reached; giving up",
-                                );
-                                return Err(anyhow::anyhow!(
-                                    "Context limit exceeded after {} compaction retries",
-                                    Self::MAX_CONTEXT_LIMIT_RETRIES
-                                ));
-                            }
+                            Self::count_compaction_retry(&mut context_limit_retries)?;
                             retry_after_compaction = true;
                             break;
                         }
@@ -645,6 +635,12 @@ impl Agent {
                         crate::telemetry::record_connection_type(&connection);
                         self.last_connection_type = Some(connection);
                     }
+                    StreamEvent::SoftInterruptRelayed {
+                        content,
+                        client_ids,
+                    } => {
+                        let _ = self.record_relayed_soft_interrupt(content, client_ids);
+                    }
                     StreamEvent::ConnectionPhase { phase } => {
                         if trace {
                             eprintln!("[trace] connection_phase={}", phase);
@@ -837,6 +833,7 @@ impl Agent {
                             eprintln!("[trace] stream_error {}", message);
                         }
                         usage_recorder.finish();
+                        self.checkpoint_relay_error(&message);
                         if self.try_auto_compact_after_context_limit(&message) {
                             log_agent_provider_stream_lifecycle(
                                 logging::LogLevel::Warn,
@@ -852,16 +849,7 @@ impl Agent {
                                     ),
                                 ],
                             );
-                            context_limit_retries += 1;
-                            if context_limit_retries > Self::MAX_CONTEXT_LIMIT_RETRIES {
-                                logging::warn(
-                                    "Context-limit compaction retry limit reached; giving up",
-                                );
-                                return Err(anyhow::anyhow!(
-                                    "Context limit exceeded after {} compaction retries",
-                                    Self::MAX_CONTEXT_LIMIT_RETRIES
-                                ));
-                            }
+                            Self::count_compaction_retry(&mut context_limit_retries)?;
                             retry_after_compaction = true;
                             break;
                         }
